@@ -64,7 +64,7 @@ apiTest.describe('Create external source API', { tag: testData.API_ENGINE_TAG },
       expect(connectorResponse.body).toMatchObject({
         connector_type_id: '.datadog',
         name: data.metadata.name,
-        config: expect.objectContaining({ authType: 'none' }),
+        is_outbound_actions_enabled: false,
       });
     }
   );

@@ -20,9 +20,6 @@ const CONNECTOR_TYPE_IDS: Readonly<Record<ExternalSourceType, string>> = {
   datadog: connectorsSpecs.Datadog.metadata.id,
 };
 
-/** Receive-only connectors have no credentials: they accept events but cannot run actions. */
-const NO_AUTH = { authType: 'none' } as const;
-
 export interface ExternalSourceConnectorServiceContract {
   /** Creates a receive-only connector for an import and returns its id. */
   create(params: { type: ExternalSourceType; name: string }): Promise<string>;
@@ -48,8 +45,10 @@ export class ExternalSourceConnectorService implements ExternalSourceConnectorSe
       action: {
         actionTypeId: CONNECTOR_TYPE_IDS[type],
         name,
-        config: NO_AUTH,
-        secrets: NO_AUTH,
+        // Receive-only: with outbound actions off the connector needs no credentials or config.
+        isOutboundActionsEnabled: false,
+        config: {},
+        secrets: {},
       },
     });
     return id;

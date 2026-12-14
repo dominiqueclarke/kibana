@@ -77,9 +77,9 @@ const DEFAULT_PER_PAGE = 20;
  * CRUD for alert external sources: the configuration of one source of external alerts, such as a
  * Datadog connector that receives events.
  *
- * Creating an external source creates its connector, with no authentication, from the external
- * source `type`. Deleting an external source deletes its connector. The connector never changes in
- * between.
+ * Creating an external source creates its receive-only connector, with outbound actions off, from
+ * the external source `type`. Deleting an external source deletes its connector. The connector
+ * never changes in between.
  *
  * The connector is stored twice: as the `connector_id` attribute and as a `connector` saved object
  * reference. Every write sets both. Every read takes the connector id from the reference, and falls

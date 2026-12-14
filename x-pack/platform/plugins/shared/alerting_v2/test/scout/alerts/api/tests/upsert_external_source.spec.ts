@@ -68,19 +68,35 @@ apiTest.describe('Upsert external source API', { tag: testData.API_ENGINE_TAG },
 
       const response = await apiClient.put(getExternalSourceUrl('scout-import-upsert'), {
         headers: writerHeaders,
-        body: buildPutData({ kind: 'signal', metadata: { name: 'After replace' } }),
+        body: buildPutData({ metadata: { name: 'After replace' } }),
       });
 
       expect(response).toHaveStatusCode(200);
       expect(response.body).toMatchObject({
         id: 'scout-import-upsert',
         type: 'datadog',
-        kind: 'signal',
+        kind: existing.kind,
         metadata: { name: 'After replace' },
         connector_id: existing.connector_id,
         version: 2,
       });
       expect(response.body.metadata.description).toBeUndefined();
+    }
+  );
+
+  apiTest(
+    'should return 400 when the kind differs from the stored one',
+    async ({ apiClient, apiServices }) => {
+      await apiServices.alertingV2.externalSources.create(
+        buildCreateExternalSourceData({ id: 'scout-import-upsert', kind: 'alert' })
+      );
+
+      const response = await apiClient.put(getExternalSourceUrl('scout-import-upsert'), {
+        headers: writerHeaders,
+        body: buildPutData({ kind: 'signal', metadata: { name: 'Different kind' } }),
+      });
+
+      expect(response).toHaveStatusCode(400);
     }
   );
 

@@ -22,7 +22,7 @@ describe('ExternalSourceConnectorService', () => {
     service = new ExternalSourceConnectorService(actions, httpServerMock.createKibanaRequest());
   });
 
-  it('creates a Datadog connector with no authentication and returns its id', async () => {
+  it('creates a receive-only Datadog connector and returns its id', async () => {
     actionsClient.create.mockResolvedValue({ id: 'connector-1' } as never);
 
     const id = await service.create({ type: 'datadog', name: 'Datadog production' });
@@ -32,8 +32,9 @@ describe('ExternalSourceConnectorService', () => {
       action: {
         actionTypeId: '.datadog',
         name: 'Datadog production',
-        config: { authType: 'none' },
-        secrets: { authType: 'none' },
+        isOutboundActionsEnabled: false,
+        config: {},
+        secrets: {},
       },
     });
   });

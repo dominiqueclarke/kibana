@@ -55,7 +55,7 @@ export const externalSourceTypeSchema = lazySchema(() =>
   z
     .enum(EXTERNAL_SOURCE_TYPES)
     .describe(
-      'The system the external source receives events from. Kibana creates a connector of this type, with no authentication, to receive them. It cannot be changed after the external source is created.'
+      'The system the external source receives events from. Kibana creates a receive-only connector of this type to receive them. It cannot be changed after the external source is created.'
     )
 );
 

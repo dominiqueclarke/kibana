@@ -10,7 +10,7 @@ import { measurePerformanceAsync } from '@kbn/scout';
 import type { CreateExternalSourceData, ExternalSourceResponse } from '@kbn/alerting-v2-schemas';
 import {
   COMMON_HEADERS,
-  EXTERNAL_SOURCE_API_PATH,
+  INTERNAL_EXTERNAL_SOURCE_API_PATH,
   EXTERNAL_SOURCE_SAVED_OBJECT_TYPE,
 } from '../constants';
 import { getExternalSourceUrl } from '../urls';
@@ -38,7 +38,7 @@ export const getExternalSourcesApiService = ({
     measurePerformanceAsync(log, 'externalSources.create', async () => {
       const response = await kbnClient.request<ExternalSourceResponse>({
         method: 'POST',
-        path: EXTERNAL_SOURCE_API_PATH,
+        path: INTERNAL_EXTERNAL_SOURCE_API_PATH,
         headers: COMMON_HEADERS,
         body: data,
       });
