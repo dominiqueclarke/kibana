@@ -9,13 +9,16 @@ import type {
   FindExternalSourcesSortField,
   ExternalSourceData,
   ExternalSourceResponse,
+  ExternalSourceType,
 } from '@kbn/alerting-v2-schemas';
+import { EXTERNAL_SOURCE_TYPES } from '@kbn/alerting-v2-schemas';
 import { ACTION_SAVED_OBJECT_TYPE } from '@kbn/actions-plugin/server';
 import type { SavedObjectReference } from '@kbn/core/server';
 import {
   EXTERNAL_SOURCE_CONNECTOR_REFERENCE_NAME,
   type ExternalSourceSavedObjectAttributes,
 } from '../../saved_objects';
+import type { ExternalSourceSavedObjectSortField } from '../services/external_source_saved_object_service/types';
 import type { Actor } from '../services/user_service/user_service';
 
 /** Builds the saved object references of an external source: one reference to its connector. */
@@ -81,7 +84,7 @@ export const buildUpdateExternalSourceAttributes = ({
   now: string;
 }): ExternalSourceSavedObjectAttributes => ({
   type: existing.type,
-  kind: data.kind,
+  kind: existing.kind,
   metadata: toStoredMetadata(data.metadata),
   connector_id: connectorId,
   version: existing.version + 1,
@@ -103,17 +106,26 @@ export const toExternalSourceData = (
   metadata: toStoredMetadata(attributes.metadata),
 });
 
+/**
+ * Whether this Kibana supports a stored `type`. The stored attribute is an open string, so a source
+ * written by a newer Kibana can hold a type this one does not know.
+ */
+export const isExternalSourceType = (type: string): type is ExternalSourceType =>
+  EXTERNAL_SOURCE_TYPES.some((supportedType) => supportedType === type);
+
 export const transformExternalSourceToApiResponse = ({
   id,
+  type,
   attributes,
   connectorId,
 }: {
   id: string;
+  type: ExternalSourceType;
   attributes: ExternalSourceSavedObjectAttributes;
   connectorId: string;
 }): ExternalSourceResponse => ({
   id,
-  type: attributes.type,
+  type,
   kind: attributes.kind,
   metadata: toStoredMetadata(attributes.metadata),
   connector_id: connectorId,
@@ -124,7 +136,7 @@ export const transformExternalSourceToApiResponse = ({
   updated_at: attributes.updatedAt,
 });
 
-const SORT_FIELDS: Record<FindExternalSourcesSortField, string> = {
+const SORT_FIELDS: Record<FindExternalSourcesSortField, ExternalSourceSavedObjectSortField> = {
   name: 'metadata.name.keyword',
   kind: 'kind',
   type: 'type',
@@ -132,4 +144,5 @@ const SORT_FIELDS: Record<FindExternalSourcesSortField, string> = {
 
 export const mapExternalSourceSortField = (
   sortField?: FindExternalSourcesSortField
-): string | undefined => (sortField ? SORT_FIELDS[sortField] : undefined);
+): ExternalSourceSavedObjectSortField | undefined =>
+  sortField ? SORT_FIELDS[sortField] : undefined;

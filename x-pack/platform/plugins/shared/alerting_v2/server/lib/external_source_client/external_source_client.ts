@@ -6,9 +6,14 @@
  */
 
 import Boom from '@hapi/boom';
-import type { ExternalSourceData, ExternalSourceResponse } from '@kbn/alerting-v2-schemas';
+import type {
+  ExternalSourceData,
+  ExternalSourceResponse,
+  ExternalSourceType,
+} from '@kbn/alerting-v2-schemas';
 import {
   createExternalSourceDataSchema,
+  EXTERNAL_SOURCE_TYPES,
   externalSourceDataSchema,
   putExternalSourceDataSchema,
   updateExternalSourceDataSchema,
@@ -23,6 +28,7 @@ import { buildSoSearch } from '../build_so_search';
 import { ALERTING_ERROR_CODES, ALERTING_LOG_CODES } from '../errors/error_codes';
 import {
   getExternalSourceAlreadyExistsMessage,
+  getExternalSourceKindChangeMessage,
   getExternalSourceTypeChangeMessage,
   getExternalSourceNotFoundMessage,
   getExternalSourceVersionConflictMessage,
@@ -56,6 +62,7 @@ import {
   buildExternalSourceReferences,
   buildUpdateExternalSourceAttributes,
   getConnectorIdFromReferences,
+  isExternalSourceType,
   mapExternalSourceSortField,
   toExternalSourceData,
   transformExternalSourceToApiResponse,
@@ -70,8 +77,9 @@ const DEFAULT_PER_PAGE = 20;
  * CRUD for alert external sources: the configuration of one source of external alerts, such as a
  * Datadog connector that receives events.
  *
- * Creating an import creates its connector, with no authentication, from the import `type`.
- * Deleting an import deletes its connector. The connector never changes in between.
+ * Creating an external source creates its connector, with no authentication, from the external
+ * source `type`. Deleting an external source deletes its connector. The connector never changes in
+ * between.
  *
  * The connector is stored twice: as the `connector_id` attribute and as a `connector` saved object
  * reference. Every write sets both. Every read takes the connector id from the reference, and falls
@@ -134,6 +142,7 @@ export class ExternalSourceClient {
 
     return transformExternalSourceToApiResponse({
       id: createdId,
+      type: data.type,
       attributes,
       connectorId,
     });
@@ -141,9 +150,10 @@ export class ExternalSourceClient {
 
   @withApm
   public async getExternalSource({ id }: { id: string }): Promise<ExternalSourceResponse> {
-    const doc = await this.getExistingExternalSource(id);
+    const { doc, type } = await this.getExistingExternalSource(id);
     return transformExternalSourceToApiResponse({
       id: doc.id,
+      type,
       attributes: doc.attributes,
       connectorId: this.resolveConnectorId(doc),
     });
@@ -159,7 +169,7 @@ export class ExternalSourceClient {
       'update'
     );
     const actor = await this.userService.getCurrentActor();
-    const existing = await this.getExistingExternalSource(params.id);
+    const { doc: existing, type: existingType } = await this.getExistingExternalSource(params.id);
 
     const merged = applyPatch(
       externalSourceDataSchema,
@@ -168,7 +178,7 @@ export class ExternalSourceClient {
     );
     const data = this.parseExternalSourceData(externalSourceDataSchema, merged, 'update');
 
-    return this.replaceExternalSource({ existing, data, actor });
+    return this.replaceExternalSource({ existing, type: existingType, data, actor });
   }
 
   /**
@@ -187,7 +197,16 @@ export class ExternalSourceClient {
       return { externalSource, created: true };
     }
 
-    // The connector, and so the type, is fixed when the import is created.
+    // The kind, the type and the connector are fixed when the external source is created.
+    if (data.kind !== existing.attributes.kind) {
+      throw Boom.badRequest(
+        getExternalSourceKindChangeMessage(params.id, existing.attributes.kind),
+        {
+          code: ALERTING_ERROR_CODES.INVALID_EXTERNAL_SOURCE_DATA,
+          details: { context: 'upsert', external_source_id: params.id },
+        }
+      );
+    }
     if (data.type !== existing.attributes.type) {
       throw Boom.badRequest(
         getExternalSourceTypeChangeMessage(params.id, existing.attributes.type),
@@ -199,13 +218,20 @@ export class ExternalSourceClient {
     }
 
     const actor = await this.userService.getCurrentActor();
-    const externalSource = await this.replaceExternalSource({ existing, data, actor });
+    const externalSource = await this.replaceExternalSource({
+      existing,
+      type: data.type,
+      data,
+      actor,
+    });
     return { externalSource, created: false };
   }
 
   @withApm
   public async deleteExternalSource({ id }: { id: string }): Promise<void> {
-    const existing = await this.getExistingExternalSource(id);
+    // Read first so a source of an unsupported type is a 404 here too, matching get, update and find.
+    const { doc: existing } = await this.getExistingExternalSource(id);
+
     try {
       await this.externalSourceSavedObjectService.delete({ id });
     } catch (e) {
@@ -228,17 +254,24 @@ export class ExternalSourceClient {
       sortField: mapExternalSourceSortField(params.sortField),
       sortOrder: params.sortOrder,
       connectorId: params.connectorId,
-      type: params.type,
+      // Sources of a type this Kibana does not support are left out, so `total` only counts the rest.
+      types: params.type ? [params.type] : EXTERNAL_SOURCE_TYPES,
     });
 
     return {
-      items: result.saved_objects.map((doc) =>
-        transformExternalSourceToApiResponse({
-          id: doc.id,
-          attributes: doc.attributes,
-          connectorId: this.resolveConnectorId(doc),
-        })
-      ),
+      items: result.saved_objects.flatMap((doc) => {
+        const { type } = doc.attributes;
+        return isExternalSourceType(type)
+          ? [
+              transformExternalSourceToApiResponse({
+                id: doc.id,
+                type,
+                attributes: doc.attributes,
+                connectorId: this.resolveConnectorId(doc),
+              }),
+            ]
+          : [];
+      }),
       total: result.total,
       page,
       per_page: perPage,
@@ -267,12 +300,39 @@ export class ExternalSourceClient {
     return parsed.data;
   }
 
-  private async getExistingExternalSource(id: string): Promise<ExternalSourceSavedObjectDoc> {
+  /**
+   * Reads an external source and narrows its stored `type`. A source whose type this Kibana does
+   * not support returns a 404, matching `find`, which leaves those sources out.
+   */
+  private async getExistingExternalSource(
+    id: string
+  ): Promise<{ doc: ExternalSourceSavedObjectDoc; type: ExternalSourceType }> {
+    let doc: ExternalSourceSavedObjectDoc;
     try {
-      return await this.externalSourceSavedObjectService.get(id);
+      doc = await this.externalSourceSavedObjectService.get(id);
     } catch (e) {
       throw this.mapNotFound(id, e);
     }
+
+    const { type } = doc.attributes;
+    if (!isExternalSourceType(type)) {
+      throw this.notFound(id);
+    }
+    return { doc, type };
+  }
+
+  private versionConflict(id: string): Boom.Boom {
+    return Boom.conflict(getExternalSourceVersionConflictMessage(id), {
+      code: ALERTING_ERROR_CODES.EXTERNAL_SOURCE_VERSION_CONFLICT,
+      details: { external_source_id: id },
+    });
+  }
+
+  private notFound(id: string): Boom.Boom {
+    return Boom.notFound(getExternalSourceNotFoundMessage(id), {
+      code: ALERTING_ERROR_CODES.EXTERNAL_SOURCE_NOT_FOUND,
+      details: { external_source_id: id },
+    });
   }
 
   /** Returns the external source, or `undefined` when it does not exist. */
@@ -288,7 +348,7 @@ export class ExternalSourceClient {
   }
 
   /**
-   * Deletes an import's connector without failing the request: the import write it belongs to has
+   * Deletes an external source's connector without failing the request: the write it belongs to has
    * already failed or succeeded, so a leftover connector is logged instead.
    */
   private async deleteConnectorQuietly(
@@ -310,13 +370,21 @@ export class ExternalSourceClient {
   /** Writes `data` over an existing external source, guarded by its saved object version. */
   private async replaceExternalSource({
     existing,
+    type,
     data,
     actor,
   }: {
     existing: ExternalSourceSavedObjectDoc;
+    type: ExternalSourceType;
     data: ExternalSourceData;
     actor: Actor | null;
   }): Promise<ExternalSourceResponse> {
+    const { version } = existing;
+    // Without the read's version, a concurrent write could be silently overwritten.
+    if (version === undefined) {
+      throw this.versionConflict(existing.id);
+    }
+
     const connectorId = this.resolveConnectorId(existing);
     const attributes = buildUpdateExternalSourceAttributes({
       existing: existing.attributes,
@@ -331,20 +399,18 @@ export class ExternalSourceClient {
         id: existing.id,
         attrs: attributes,
         references: buildExternalSourceReferences(connectorId),
-        version: existing.version,
+        version,
       });
     } catch (e) {
       if (SavedObjectsErrorHelpers.isConflictError(e)) {
-        throw Boom.conflict(getExternalSourceVersionConflictMessage(existing.id), {
-          code: ALERTING_ERROR_CODES.EXTERNAL_SOURCE_VERSION_CONFLICT,
-          details: { external_source_id: existing.id },
-        });
+        throw this.versionConflict(existing.id);
       }
       throw this.mapNotFound(existing.id, e);
     }
 
     return transformExternalSourceToApiResponse({
       id: existing.id,
+      type,
       attributes,
       connectorId,
     });
@@ -352,10 +418,7 @@ export class ExternalSourceClient {
 
   private mapNotFound(id: string, e: unknown): unknown {
     if (e instanceof Error && SavedObjectsErrorHelpers.isNotFoundError(e)) {
-      return Boom.notFound(getExternalSourceNotFoundMessage(id), {
-        code: ALERTING_ERROR_CODES.EXTERNAL_SOURCE_NOT_FOUND,
-        details: { external_source_id: id },
-      });
+      return this.notFound(id);
     }
     return e;
   }

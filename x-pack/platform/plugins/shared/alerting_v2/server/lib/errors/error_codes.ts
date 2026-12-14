@@ -51,6 +51,8 @@ export const ALERTING_ERROR_CODES = {
    * compose with its `query`.
    */
   INVALID_RULE_QUERY_CONFIG: 'INVALID_RULE_QUERY_CONFIG',
+  /** A rule's `reason.template` is not a valid template. */
+  INVALID_REASON_TEMPLATE: 'INVALID_REASON_TEMPLATE',
   /**
    * A by-query bulk operation was submitted with `force: true` and the filter
    * matched more resources than a single request may process. Rejected before
@@ -64,6 +66,8 @@ export const ALERTING_ERROR_CODES = {
    * `metadata.builder`. The transition to ES|QL mode must be explicit.
    */
   BUILDER_TYPE_NOT_CLEARED: 'BUILDER_TYPE_NOT_CLEARED',
+  /** `metadata.builder.type` is not a registered builder. */
+  BUILDER_TYPE_UNKNOWN: 'BUILDER_TYPE_UNKNOWN',
   /** PUT body changed a field flagged as immutable. */
   IMMUTABLE_FIELDS_CHANGED: 'IMMUTABLE_FIELDS_CHANGED',
   /** Filter expression is not valid KQL. */
@@ -582,13 +586,13 @@ export const ALERTING_LOG_CODES = {
    * A stored external source has no `connector` saved object reference. Reads
    * fall back to the `connector_id` attribute, which can point at the wrong
    * connector after a saved object import or copy to space. The next update
-   * of the import writes the reference again. Operator should check how the
-   * import was written, since the external source client always writes it.
+   * of the external source writes the reference again. Operator should check how the
+   * external source was written, since the external source client always writes it.
    */
   EXTERNAL_SOURCE_CONNECTOR_REFERENCE_NOT_FOUND: 'EXTERNAL_SOURCE_CONNECTOR_REFERENCE_NOT_FOUND',
   /**
    * The connector of an external source could not be deleted, either after the
-   * import failed to save or after the import was deleted. The request still
+   * external source failed to save or after it was deleted. The request still
    * returns its own result, so the connector is left behind. Operator should
    * delete the connector named in `connector_id` from the connectors page.
    */

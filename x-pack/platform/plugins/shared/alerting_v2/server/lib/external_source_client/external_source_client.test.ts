@@ -101,7 +101,7 @@ describe('ExternalSourceClient', () => {
   });
 
   describe('createExternalSource', () => {
-    it('creates a connector from the type and stores it with the attributes, without the type', async () => {
+    it('creates a connector from the type, stores it with the attributes and a connector reference, and returns the external source', async () => {
       savedObjectService.create.mockResolvedValue({ id: 'import-1', version: 'WzEsMV0=' });
 
       const result = await client.createExternalSource({ data: createData({ id: 'import-1' }) });
@@ -203,7 +203,7 @@ describe('ExternalSourceClient', () => {
       expect(savedObjectService.create).not.toHaveBeenCalled();
     });
 
-    it('does not create the import when the connector cannot be created', async () => {
+    it('does not create the external source when the connector cannot be created', async () => {
       const failure = new Error('Unauthorized to create connectors');
       connectorService.create.mockRejectedValue(failure);
 
@@ -228,7 +228,7 @@ describe('ExternalSourceClient', () => {
       );
     });
 
-    it('rejects routing tags on a signal import', async () => {
+    it('rejects routing tags on a signal external source', async () => {
       const error = await client
         .createExternalSource({
           data: createData({ kind: 'signal' }),
@@ -243,7 +243,7 @@ describe('ExternalSourceClient', () => {
   });
 
   describe('getExternalSource', () => {
-    it('returns the import with the connector id from its reference', async () => {
+    it('returns the external source with the connector id from its reference', async () => {
       savedObjectService.get.mockResolvedValue(
         storedDoc({
           attributes: storedAttributes({ connector_id: 'connector-before-copy' }),
@@ -291,7 +291,7 @@ describe('ExternalSourceClient', () => {
       );
     });
 
-    it('throws EXTERNAL_SOURCE_NOT_FOUND when the import does not exist', async () => {
+    it('throws EXTERNAL_SOURCE_NOT_FOUND when the external source does not exist', async () => {
       savedObjectService.get.mockRejectedValue(
         SavedObjectsErrorHelpers.createGenericNotFoundError(
           EXTERNAL_SOURCE_SAVED_OBJECT_TYPE,
@@ -305,6 +305,20 @@ describe('ExternalSourceClient', () => {
       expect(getBoomData(error)).toEqual({
         code: ALERTING_ERROR_CODES.EXTERNAL_SOURCE_NOT_FOUND,
         details: { external_source_id: 'missing' },
+      });
+    });
+
+    it('throws EXTERNAL_SOURCE_NOT_FOUND for a type this Kibana does not support', async () => {
+      savedObjectService.get.mockResolvedValue(
+        storedDoc({ attributes: storedAttributes({ type: 'unsupported' }) })
+      );
+
+      const error = await client.getExternalSource({ id: 'import-1' }).catch((e) => e);
+
+      expect(error.output.statusCode).toBe(404);
+      expect(getBoomData(error)).toEqual({
+        code: ALERTING_ERROR_CODES.EXTERNAL_SOURCE_NOT_FOUND,
+        details: { external_source_id: 'import-1' },
       });
     });
 
@@ -367,42 +381,15 @@ describe('ExternalSourceClient', () => {
       );
     });
 
-    it('rejects a change of kind to signal while routing tags are set', async () => {
-      savedObjectService.get.mockResolvedValue(storedDoc());
-
+    it('does not accept a new kind', async () => {
       const error = await client
-        .updateExternalSource({ id: 'import-1', data: { kind: 'signal' } })
+        .updateExternalSource({ id: 'import-1', data: { kind: 'signal' } as never })
         .catch((e) => e);
 
       expect(getBoomData(error)).toEqual(
-        expect.objectContaining({
-          code: ALERTING_ERROR_CODES.INVALID_EXTERNAL_SOURCE_DATA,
-          details: expect.objectContaining({ context: 'update' }),
-        })
+        expect.objectContaining({ code: ALERTING_ERROR_CODES.INVALID_EXTERNAL_SOURCE_DATA })
       );
-      expect(savedObjectService.update).not.toHaveBeenCalled();
-    });
-
-    it('accepts a change of kind to signal when the routing tags are cleared', async () => {
-      savedObjectService.get.mockResolvedValue(storedDoc());
-
-      await client.updateExternalSource({
-        id: 'import-1',
-        data: { kind: 'signal', metadata: { routing_tags: null } },
-      });
-
-      expect(savedObjectService.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          attrs: expect.objectContaining({
-            kind: 'signal',
-            metadata: {
-              name: 'Datadog production',
-              description: 'Alerts from the production Datadog account',
-              tags: ['datadog'],
-            },
-          }),
-        })
-      );
+      expect(savedObjectService.get).not.toHaveBeenCalled();
     });
 
     it('does not accept a new connector id', async () => {
@@ -430,7 +417,7 @@ describe('ExternalSourceClient', () => {
       expect(savedObjectService.get).not.toHaveBeenCalled();
     });
 
-    it('throws EXTERNAL_SOURCE_NOT_FOUND when the import does not exist', async () => {
+    it('throws EXTERNAL_SOURCE_NOT_FOUND when the external source does not exist', async () => {
       savedObjectService.get.mockRejectedValue(
         SavedObjectsErrorHelpers.createGenericNotFoundError(
           EXTERNAL_SOURCE_SAVED_OBJECT_TYPE,
@@ -448,7 +435,7 @@ describe('ExternalSourceClient', () => {
       });
     });
 
-    it('throws EXTERNAL_SOURCE_NOT_FOUND when the import is deleted before the write', async () => {
+    it('throws EXTERNAL_SOURCE_NOT_FOUND when the external source is deleted before the write', async () => {
       savedObjectService.get.mockResolvedValue(storedDoc());
       savedObjectService.update.mockRejectedValue(
         SavedObjectsErrorHelpers.createGenericNotFoundError(
@@ -468,7 +455,20 @@ describe('ExternalSourceClient', () => {
       });
     });
 
-    it('throws EXTERNAL_SOURCE_VERSION_CONFLICT when another writer updated the import', async () => {
+    it('does not update a source of a type this Kibana does not support', async () => {
+      savedObjectService.get.mockResolvedValue(
+        storedDoc({ attributes: storedAttributes({ type: 'unsupported' }) })
+      );
+
+      const error = await client
+        .updateExternalSource({ id: 'import-1', data: { metadata: { name: 'Renamed' } } })
+        .catch((e) => e);
+
+      expect(error.output.statusCode).toBe(404);
+      expect(savedObjectService.update).not.toHaveBeenCalled();
+    });
+
+    it('throws EXTERNAL_SOURCE_VERSION_CONFLICT when another writer updated the external source', async () => {
       savedObjectService.get.mockResolvedValue(storedDoc());
       savedObjectService.update.mockRejectedValue(
         SavedObjectsErrorHelpers.createConflictError(EXTERNAL_SOURCE_SAVED_OBJECT_TYPE, 'import-1')
@@ -484,6 +484,21 @@ describe('ExternalSourceClient', () => {
         details: { external_source_id: 'import-1' },
       });
     });
+
+    it('throws EXTERNAL_SOURCE_VERSION_CONFLICT without writing when the read has no version', async () => {
+      savedObjectService.get.mockResolvedValue(storedDoc({ version: undefined }));
+
+      const error = await client
+        .updateExternalSource({ id: 'import-1', data: { metadata: { name: 'Renamed' } } })
+        .catch((e) => e);
+
+      expect(error.output.statusCode).toBe(409);
+      expect(getBoomData(error)).toEqual({
+        code: ALERTING_ERROR_CODES.EXTERNAL_SOURCE_VERSION_CONFLICT,
+        details: { external_source_id: 'import-1' },
+      });
+      expect(savedObjectService.update).not.toHaveBeenCalled();
+    });
   });
 
   describe('upsertExternalSource', () => {
@@ -493,7 +508,7 @@ describe('ExternalSourceClient', () => {
         'import-1'
       );
 
-    it('creates the import at the given id when it does not exist', async () => {
+    it('creates the external source at the given id when it does not exist', async () => {
       savedObjectService.get.mockRejectedValue(notFound());
       savedObjectService.create.mockResolvedValue({ id: 'import-1', version: 'WzEsMV0=' });
 
@@ -517,12 +532,12 @@ describe('ExternalSourceClient', () => {
       expect(externalSource).toEqual(expect.objectContaining({ id: 'import-1', version: 1 }));
     });
 
-    it('replaces an existing import, increments the version and keeps the creation fields', async () => {
+    it('replaces an existing external source, increments the version and keeps the creation fields', async () => {
       savedObjectService.get.mockResolvedValue(storedDoc());
 
       const { externalSource, created } = await client.upsertExternalSource({
         id: 'import-1',
-        data: createData({ kind: 'signal', metadata: { name: 'Replaced' } }),
+        data: createData({ metadata: { name: 'Replaced' } }),
       });
 
       expect(created).toBe(false);
@@ -533,7 +548,7 @@ describe('ExternalSourceClient', () => {
         version: 'WzEsMV0=',
         attrs: {
           type: 'datadog',
-          kind: 'signal',
+          kind: 'alert',
           metadata: { name: 'Replaced' },
           connector_id: 'connector-1',
           version: 4,
@@ -545,8 +560,31 @@ describe('ExternalSourceClient', () => {
         references: [CONNECTOR_REFERENCE],
       });
       expect(externalSource).toEqual(
-        expect.objectContaining({ id: 'import-1', kind: 'signal', version: 4 })
+        expect.objectContaining({ id: 'import-1', kind: 'alert', version: 4 })
       );
+    });
+
+    it('rejects a kind that differs from the stored one', async () => {
+      savedObjectService.get.mockResolvedValue(storedDoc());
+
+      const error = await client
+        .upsertExternalSource({
+          id: 'import-1',
+          data: createData({ kind: 'signal', metadata: { name: 'Signals only' } }),
+        })
+        .catch((e) => e);
+
+      expect(error.output.statusCode).toBe(400);
+      expect(getBoomData(error)).toEqual(
+        expect.objectContaining({
+          code: ALERTING_ERROR_CODES.INVALID_EXTERNAL_SOURCE_DATA,
+          details: { context: 'upsert', external_source_id: 'import-1' },
+        })
+      );
+      expect(error.message).toBe(
+        'External source with ID "import-1" has kind "alert", which cannot be changed'
+      );
+      expect(savedObjectService.update).not.toHaveBeenCalled();
     });
 
     it('rejects a type that differs from the stored one', async () => {
@@ -584,7 +622,7 @@ describe('ExternalSourceClient', () => {
       expect(savedObjectService.get).not.toHaveBeenCalled();
     });
 
-    it('throws EXTERNAL_SOURCE_VERSION_CONFLICT when another writer updated the import', async () => {
+    it('throws EXTERNAL_SOURCE_VERSION_CONFLICT when another writer updated the external source', async () => {
       savedObjectService.get.mockResolvedValue(storedDoc());
       savedObjectService.update.mockRejectedValue(
         SavedObjectsErrorHelpers.createConflictError(EXTERNAL_SOURCE_SAVED_OBJECT_TYPE, 'import-1')
@@ -600,16 +638,17 @@ describe('ExternalSourceClient', () => {
   });
 
   describe('deleteExternalSource', () => {
-    it('deletes the import and then its connector', async () => {
+    it('reads the external source, deletes it and then deletes its connector', async () => {
       savedObjectService.get.mockResolvedValue(storedDoc());
 
       await client.deleteExternalSource({ id: 'import-1' });
 
+      expect(savedObjectService.get).toHaveBeenCalledWith('import-1');
       expect(savedObjectService.delete).toHaveBeenCalledWith({ id: 'import-1' });
       expect(connectorService.delete).toHaveBeenCalledWith('connector-1');
     });
 
-    it('keeps the connector when the import cannot be deleted', async () => {
+    it('keeps the connector when the external source cannot be deleted', async () => {
       const failure = new Error('cluster unavailable');
       savedObjectService.get.mockResolvedValue(storedDoc());
       savedObjectService.delete.mockRejectedValue(failure);
@@ -618,7 +657,7 @@ describe('ExternalSourceClient', () => {
       expect(connectorService.delete).not.toHaveBeenCalled();
     });
 
-    it('still deletes the import and logs when its connector cannot be deleted', async () => {
+    it('still deletes the external source and logs when its connector cannot be deleted', async () => {
       savedObjectService.get.mockResolvedValue(storedDoc());
       connectorService.delete.mockRejectedValue(new Error('connector delete failed'));
 
@@ -637,8 +676,40 @@ describe('ExternalSourceClient', () => {
       );
     });
 
-    it('throws EXTERNAL_SOURCE_NOT_FOUND when the import does not exist', async () => {
+    it('throws EXTERNAL_SOURCE_NOT_FOUND without deleting when the external source does not exist', async () => {
       savedObjectService.get.mockRejectedValue(
+        SavedObjectsErrorHelpers.createGenericNotFoundError(
+          EXTERNAL_SOURCE_SAVED_OBJECT_TYPE,
+          'missing'
+        )
+      );
+
+      const error = await client.deleteExternalSource({ id: 'missing' }).catch((e) => e);
+
+      expect(getBoomData(error)).toEqual({
+        code: ALERTING_ERROR_CODES.EXTERNAL_SOURCE_NOT_FOUND,
+        details: { external_source_id: 'missing' },
+      });
+      expect(savedObjectService.delete).not.toHaveBeenCalled();
+    });
+
+    it('throws EXTERNAL_SOURCE_NOT_FOUND without deleting a source of an unsupported type', async () => {
+      savedObjectService.get.mockResolvedValue(
+        storedDoc({ attributes: storedAttributes({ type: 'unsupported' }) })
+      );
+
+      const error = await client.deleteExternalSource({ id: 'import-1' }).catch((e) => e);
+
+      expect(getBoomData(error)).toEqual({
+        code: ALERTING_ERROR_CODES.EXTERNAL_SOURCE_NOT_FOUND,
+        details: { external_source_id: 'import-1' },
+      });
+      expect(savedObjectService.delete).not.toHaveBeenCalled();
+    });
+
+    it('throws EXTERNAL_SOURCE_NOT_FOUND when the source is deleted between the read and the delete', async () => {
+      savedObjectService.get.mockResolvedValue(storedDoc());
+      savedObjectService.delete.mockRejectedValue(
         SavedObjectsErrorHelpers.createGenericNotFoundError(
           EXTERNAL_SOURCE_SAVED_OBJECT_TYPE,
           'missing'
@@ -672,6 +743,7 @@ describe('ExternalSourceClient', () => {
         sortField: undefined,
         sortOrder: undefined,
         connectorId: undefined,
+        types: ['datadog'],
       });
       expect(result).toEqual({
         items: [expect.objectContaining({ id: 'import-1', connector_id: 'connector-after-copy' })],
@@ -699,8 +771,25 @@ describe('ExternalSourceClient', () => {
         sortField: 'metadata.name.keyword',
         sortOrder: 'desc',
         connectorId: 'connector-1',
-        type: 'datadog',
+        types: ['datadog'],
       });
+    });
+
+    it('leaves out sources of a type this Kibana does not support', async () => {
+      savedObjectService.find.mockResolvedValue({
+        saved_objects: [
+          storedDoc(),
+          storedDoc({ id: 'import-2', attributes: storedAttributes({ type: 'unsupported' }) }),
+        ],
+        total: 2,
+      });
+
+      const result = await client.findExternalSources();
+
+      expect(savedObjectService.find).toHaveBeenCalledWith(
+        expect.objectContaining({ types: ['datadog'] })
+      );
+      expect(result.items.map(({ id }) => id)).toEqual(['import-1']);
     });
 
     it('sorts by the type attribute', async () => {

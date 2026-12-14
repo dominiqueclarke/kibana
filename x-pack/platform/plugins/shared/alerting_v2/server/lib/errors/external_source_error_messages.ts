@@ -16,6 +16,9 @@ export const getExternalSourceAlreadyExistsMessage = (id: string): string =>
 export const getExternalSourceTypeChangeMessage = (id: string, type: string): string =>
   `External source with ID "${id}" has type "${type}", which cannot be changed`;
 
+export const getExternalSourceKindChangeMessage = (id: string, kind: string): string =>
+  `External source with ID "${id}" has kind "${kind}", which cannot be changed`;
+
 export const getExternalSourceVersionConflictMessage = (id: string): string =>
   `External source with ID "${id}" has already been updated by another user`;
 

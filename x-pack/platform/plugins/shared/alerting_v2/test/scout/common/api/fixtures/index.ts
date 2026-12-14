@@ -61,6 +61,7 @@ export {
   buildSeriesId,
   buildCreateRuleData,
   buildCreateActionPolicyData,
+  buildExternalSourceAttributes,
   buildCreateExternalSourceData,
   buildRuleTemplateData,
   buildV1RuleTemplateAttributes,
@@ -71,6 +72,8 @@ export {
 } from '../../builders';
 export {
   getActionPolicyUrl,
+  getExternalSourceUrl,
+  getListExternalSourcesUrl,
   getSnoozeSeriesActionUrl,
   getUnsnoozeSeriesActionUrl,
   getTagEpisodeActionUrl,
@@ -111,8 +114,6 @@ export {
   getRuleTemplateUrl,
   getInstallRuleTemplateUrl,
   getConnectorUrl,
-  getExternalSourceUrl,
-  getListExternalSourcesUrl,
 } from '../../urls';
 export {
   ACTION_POLICY_PER_PAGE_MAX,

@@ -16,6 +16,7 @@ import type {
 import {
   getActionPoliciesApiService,
   getActionPolicySavedObjectService,
+  getExternalSourceSavedObjectService,
   getAlertActionsApiService,
   getAlertActionsCleanupService,
   getAlertActionsEventsService,
@@ -35,6 +36,7 @@ import {
   withAdminApiKey,
   type ActionPoliciesApiService,
   type ActionPolicySavedObjectService,
+  type ExternalSourceSavedObjectService,
   type AlertActionsApiService,
   type AlertActionsCleanupService,
   type AlertActionsEventsService,
@@ -69,6 +71,7 @@ export interface AlertingApiServices {
   alertActionsCleanup: AlertActionsCleanupService;
   actionPolicies: ActionPoliciesApiService;
   actionPolicySavedObject: ActionPolicySavedObjectService;
+  externalSourceSavedObject: ExternalSourceSavedObjectService;
   maintenanceWindows: MaintenanceWindowsApiService;
   sourceIndex: SourceIndexApiService;
   ruleExecutorTask: RuleExecutorTaskApiService;
@@ -121,6 +124,7 @@ export const buildAlertingApiServices = ({
       log,
     }),
     actionPolicySavedObject: getActionPolicySavedObjectService({ esClient, log, config }),
+    externalSourceSavedObject: getExternalSourceSavedObjectService({ esClient, log, config }),
     maintenanceWindows: getMaintenanceWindowsApiService({ kbnClient, log }),
     sourceIndex: getSourceIndexApiService({ esClient, log }),
     ruleExecutorTask,

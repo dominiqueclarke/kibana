@@ -6,13 +6,25 @@
  */
 
 import { isoDateTime, lazySchema, z } from '@kbn/zod/v4';
-import { actorSchema, entityIdSchema, ENTITY_ID_NOTE, tagsSchema } from './common';
+import { actorSchema, entityIdSchema, ENTITY_ID_NOTE, queryIntSchema, tagsSchema } from './common';
 import {
+  FIND_DEFAULT_PER_PAGE,
+  FIND_MAX_RESULT_WINDOW,
   ID_MAX_LENGTH,
   EXTERNAL_SOURCE_TYPES,
   MAX_DESCRIPTION_LENGTH,
   MAX_NAME_LENGTH,
+  MAX_PER_PAGE,
+  MAX_SEARCH_LENGTH,
 } from './constants';
+
+const METADATA_NAME_DESCRIPTION = 'External source name.';
+const METADATA_DESCRIPTION_DESCRIPTION =
+  'Human-readable description of the external source. Omit to leave it unset; send `null` on PATCH to clear it. An empty string is rejected.';
+const METADATA_TAGS_DESCRIPTION = 'Tags for categorization, e.g. ["production", "datadog"].';
+const METADATA_ROUTING_TAGS_DESCRIPTION =
+  'Routing tags that link alerts from this external source to action policies. An action policy applies when its `matcher.tags` contains at least one of these tags. Only allowed when kind is "alert".';
+const ROUTING_TAGS_KIND_MESSAGE = 'metadata.routing_tags is only allowed when kind is "alert".';
 
 /** Kind */
 
@@ -30,7 +42,9 @@ export const externalSourceKindSchema = lazySchema(() =>
           'Each incoming event is stored as a signal you can query. Alerts are not created and notifications are not sent.'
         ),
     ])
-    .describe('Whether events from this import become alerts (`alert`) or signals (`signal`).')
+    .describe(
+      'Whether events from this external source become alerts (`alert`) or signals (`signal`).'
+    )
 );
 
 export type ExternalSourceKind = z.infer<typeof externalSourceKindSchema>;
@@ -41,20 +55,13 @@ export const externalSourceTypeSchema = lazySchema(() =>
   z
     .enum(EXTERNAL_SOURCE_TYPES)
     .describe(
-      'The source the import receives events from. Kibana creates a connector of this type, with no authentication, to receive them. It cannot be changed after the import is created.'
+      'The system the external source receives events from. Kibana creates a connector of this type, with no authentication, to receive them. It cannot be changed after the external source is created.'
     )
 );
 
 export type ExternalSourceType = z.infer<typeof externalSourceTypeSchema>;
 
 /** Metadata */
-
-const METADATA_NAME_DESCRIPTION = 'Import name.';
-const METADATA_DESCRIPTION_DESCRIPTION =
-  'Human-readable description of the import. Omit to leave it unset; send `null` on PATCH to clear it. An empty string is rejected.';
-const METADATA_TAGS_DESCRIPTION = 'Tags for categorization, e.g. ["production", "datadog"].';
-const METADATA_ROUTING_TAGS_DESCRIPTION =
-  'Routing tags that link alerts from this import to action policies. An action policy applies when its `matcher.tags` contains at least one of these tags. Only allowed when kind is "alert".';
 
 const metadataNameSchema = lazySchema(() => z.string().min(1).max(MAX_NAME_LENGTH));
 const metadataDescriptionSchema = lazySchema(() =>
@@ -71,7 +78,7 @@ const externalSourceMetadataSchema = lazySchema(() =>
       routing_tags: metadataTagsSchema.optional().describe(METADATA_ROUTING_TAGS_DESCRIPTION),
     })
     .strict()
-    .describe('Import metadata.')
+    .describe('External source metadata.')
     .meta({ id: 'alerting_external_source_metadata' })
 );
 
@@ -91,7 +98,7 @@ const externalSourceMetadataPatchSchema = lazySchema(() =>
         .describe(METADATA_ROUTING_TAGS_DESCRIPTION),
     })
     .strict()
-    .describe('Import metadata to change. Omitted fields are kept.')
+    .describe('External source metadata to change. Omitted fields are kept.')
 );
 
 /** Connector */
@@ -102,11 +109,9 @@ const connectorIdSchema = lazySchema(() =>
     .min(1)
     .max(ID_MAX_LENGTH)
     .describe(
-      'The ID of the connector that receives the events for this import. Kibana creates it with the import, and it cannot be changed.'
+      'The ID of the connector that receives the events for this external source. Kibana creates it with the external source, and it cannot be changed.'
     )
 );
-
-const ROUTING_TAGS_KIND_MESSAGE = 'metadata.routing_tags is only allowed when kind is "alert".';
 
 const isRoutingTagsAllowedForKind = (data: {
   kind: ExternalSourceKind;
@@ -123,7 +128,7 @@ const externalSourceDataBaseSchema = lazySchema(() =>
 
 /**
  * The stored fields of an external source that callers set, which a PATCH is merged into and
- * validated against. The connector is created with the import and is not part of it.
+ * validated against. The connector is created with the external source and is not part of it.
  */
 export const externalSourceDataSchema = lazySchema(() =>
   externalSourceDataBaseSchema.strict().refine(isRoutingTagsAllowedForKind, {
@@ -136,7 +141,7 @@ export type ExternalSourceData = z.infer<typeof externalSourceDataSchema>;
 
 /**
  * Data accepted when creating an external source. The `id` is optional; when omitted, Kibana
- * generates one. Kibana creates a connector of the given `type` for the import.
+ * generates one. Kibana creates a connector of the given `type` for the external source.
  */
 export const createExternalSourceDataSchema = lazySchema(() =>
   externalSourceDataBaseSchema
@@ -144,7 +149,7 @@ export const createExternalSourceDataSchema = lazySchema(() =>
       id: entityIdSchema
         .optional()
         .describe(
-          `The import ID. If omitted, Kibana generates one. If an import with this ID already exists, the request fails with a 409 error. ${ENTITY_ID_NOTE}`
+          `The external source ID. If omitted, Kibana generates one. If an external source with this ID already exists, the request fails with a 409 error. ${ENTITY_ID_NOTE}`
         ),
     })
     .strict()
@@ -176,13 +181,12 @@ export type PutExternalSourceData = z.infer<typeof putExternalSourceDataSchema>;
 
 /**
  * Data accepted when updating an external source. Omitted fields are kept and `null` clears an
- * optional field. `type` is not accepted: an import keeps the source and connector it was
- * created with.
+ * optional field. `kind`, `type` and `connector_id` are not accepted: an external source keeps the
+ * kind, system and connector it was created with.
  */
 export const updateExternalSourceDataSchema = lazySchema(() =>
   z
     .object({
-      kind: externalSourceKindSchema.optional(),
       metadata: externalSourceMetadataPatchSchema.optional(),
     })
     .strict()
@@ -195,23 +199,19 @@ export type UpdateExternalSourceData = z.infer<typeof updateExternalSourceDataSc
 export const externalSourceResponseSchema = lazySchema(() =>
   externalSourceDataBaseSchema
     .extend({
-      id: z.string().describe('Unique import identifier.'),
+      id: z.string().describe('Unique external source identifier.'),
       connector_id: connectorIdSchema,
-      type: z
-        .string()
-        .max(256)
-        .describe(
-          'The source the import receives events from. It cannot be changed after creation.'
-        ),
       version: z
         .number()
         .int()
         .min(1)
-        .describe('Configuration version of the import, incremented on every change.'),
-      created_by: actorSchema.nullable().describe('Actor who created the import.'),
-      created_at: isoDateTime().describe('ISO timestamp when the import was created.'),
-      updated_by: actorSchema.nullable().describe('Actor who last updated the import.'),
-      updated_at: isoDateTime().describe('ISO timestamp when the import was last updated.'),
+        .describe('Configuration version of the external source, incremented on every change.'),
+      created_by: actorSchema.nullable().describe('Actor who created the external source.'),
+      created_at: isoDateTime().describe('ISO timestamp when the external source was created.'),
+      updated_by: actorSchema.nullable().describe('Actor who last updated the external source.'),
+      updated_at: isoDateTime().describe(
+        'ISO timestamp when the external source was last updated.'
+      ),
     })
     .meta({ id: 'alerting_external_source_response' })
 );
@@ -220,7 +220,59 @@ export type ExternalSourceResponse = z.infer<typeof externalSourceResponseSchema
 
 /** Sort field for listing external sources. */
 export const findExternalSourcesSortFieldSchema = lazySchema(() =>
-  z.enum(['name', 'kind', 'type']).describe('The available fields to sort imports by.')
+  z.enum(['name', 'kind', 'type']).describe('The available fields to sort external sources by.')
 );
 
 export type FindExternalSourcesSortField = z.infer<typeof findExternalSourcesSortFieldSchema>;
+
+/** Query parameters for the find external sources (list) API. */
+export const findExternalSourcesRequestSchema = lazySchema(() =>
+  z
+    .object({
+      page: queryIntSchema({ min: 1, max: FIND_MAX_RESULT_WINDOW })
+        .optional()
+        .describe('The page number to return. Defaults to 1.'),
+      per_page: queryIntSchema({ min: 1, max: MAX_PER_PAGE })
+        .optional()
+        .describe('The number of external sources to return per page. Defaults to 20.'),
+      search: z
+        .string()
+        .trim()
+        .min(1)
+        .max(MAX_SEARCH_LENGTH)
+        .optional()
+        .describe('A text string to search across external source names and descriptions.'),
+      sort_field: findExternalSourcesSortFieldSchema
+        .optional()
+        .describe('The field to sort external sources by.'),
+      sort_order: z.enum(['asc', 'desc']).optional().describe('The sort direction.'),
+      connector_id: connectorIdSchema
+        .optional()
+        .describe('Only return the external sources that use this connector.'),
+      type: externalSourceTypeSchema
+        .optional()
+        .describe('Only return the external sources that receive events from this system.'),
+    })
+    .strict()
+    .refine(
+      ({ page = 1, per_page = FIND_DEFAULT_PER_PAGE }) => page * per_page <= FIND_MAX_RESULT_WINDOW,
+      { message: `page * per_page cannot exceed ${FIND_MAX_RESULT_WINDOW}.`, path: ['page'] }
+    )
+);
+
+export type FindExternalSourcesRequest = z.infer<typeof findExternalSourcesRequestSchema>;
+
+/** A page of external sources. */
+export const findExternalSourcesResponseSchema = lazySchema(() =>
+  z
+    .object({
+      items: z.array(externalSourceResponseSchema).describe('The list of external sources.'),
+      total: z.number().describe('The number of external sources matching the query.'),
+      page: z.number().describe('The current page number.'),
+      per_page: z.number().describe('The number of external sources per page.'),
+    })
+    .describe('Paginated list of external sources.')
+    .meta({ id: 'alerting_external_source_list_response' })
+);
+
+export type FindExternalSourcesResponse = z.infer<typeof findExternalSourcesResponseSchema>;

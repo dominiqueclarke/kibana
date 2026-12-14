@@ -72,6 +72,8 @@ import { UpsertRuleRoute } from '../routes/rules/upsert_rule_route';
 import { UpsertActionPolicyRoute } from '../routes/action_policies/upsert_action_policy_route';
 import { CreateExternalSourceRoute } from '../routes/external_sources/create_external_source_route';
 import { DeleteExternalSourceRoute } from '../routes/external_sources/delete_external_source_route';
+import { GetExternalSourceRoute } from '../routes/external_sources/get_external_source_route';
+import { ListExternalSourcesRoute } from '../routes/external_sources/list_external_sources_route';
 import { UpdateExternalSourceRoute } from '../routes/external_sources/update_external_source_route';
 import { UpsertExternalSourceRoute } from '../routes/external_sources/upsert_external_source_route';
 import { MatchActionPoliciesRoute } from '../routes/action_policies/match_action_policies_route';
@@ -148,6 +150,8 @@ export function bindRoutes({ bind }: ContainerModuleLoadOptions) {
   bind(Route).toConstantValue(SuggestUserProfilesRoute);
   bind(Route).toConstantValue(UpsertRuleRoute);
   bind(Route).toConstantValue(UpsertActionPolicyRoute);
+  bind(Route).toConstantValue(GetExternalSourceRoute);
+  bind(Route).toConstantValue(ListExternalSourcesRoute);
   bind(Route).toConstantValue(CreateExternalSourceRoute);
   bind(Route).toConstantValue(UpdateExternalSourceRoute);
   bind(Route).toConstantValue(UpsertExternalSourceRoute);
